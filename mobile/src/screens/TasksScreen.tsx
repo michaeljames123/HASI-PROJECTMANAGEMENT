@@ -16,6 +16,7 @@ import {
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { apiDelete, apiGet, apiPatch, apiPost, setToken, apiBaseUrl, getToken } from "../lib/api";
+import { useAuth } from "../context/AuthContext";
 import { requestMultipart } from "../lib/api";
 import * as DocumentPicker from "expo-document-picker";
 import { TaskConversation } from "../components/TaskConversation";
@@ -173,6 +174,7 @@ const STATUS_COLORS: Record<string, string> = {
 /* ─────────────────────────── Main Component ─────────────────────────── */
 
 export function TasksScreen() {
+  const { refreshSession } = useAuth();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [tasksLoading, setTasksLoading] = useState(true);
 
@@ -738,6 +740,7 @@ export function TasksScreen() {
               onPress={async () => {
                 try { await apiPost("/api/auth/logout"); } catch { }
                 await setToken(null);
+                refreshSession();
               }}
             >
               <Text style={cs.logoutText}>Logout</Text>

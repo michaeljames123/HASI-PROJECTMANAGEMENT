@@ -1,7 +1,8 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
-import { getAuth, type Auth } from "firebase/auth";
+import type { Auth } from "firebase/auth";
 import Constants from "expo-constants";
 import { FIREBASE_CONFIG } from "./firebase-config";
+import { createAuth } from "./firebase-auth";
 
 type FirebaseExtra = {
   apiKey?: string;
@@ -28,10 +29,16 @@ const firebaseConfig = {
 export const isFirebaseReady = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
 
 let _app: FirebaseApp | null = null;
+let _auth: Auth | null = null;
 
 if (isFirebaseReady) {
   _app = getApps().length ? getApps()[0]! : initializeApp(firebaseConfig);
+  try {
+    _auth = createAuth(_app);
+  } catch {
+    _auth = null;
+  }
 }
 
 export const app: FirebaseApp | null = _app;
-export const auth: Auth | null = _app ? getAuth(_app) : null;
+export const auth: Auth | null = _auth;

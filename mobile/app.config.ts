@@ -71,15 +71,34 @@ function getLanIPv4(): string | undefined {
       candidates.push({ name, address: net.address });
     }
   }
-  const preferred = candidates.find((c) => /wi-?fi|wlan|ethernet|eth/i.test(c.name));
-  return (preferred ?? candidates[0])?.address;
+  const preferred = candidates.find(
+    (c) =>
+      /wi-?fi|wlan|ethernet|eth/i.test(c.name) &&
+      !/virtual|vethernet|vmware|hyper-v|vpn|tunnel/i.test(c.name),
+  );
+  const fallback = candidates.find(
+    (c) => !/virtual|vethernet|vmware|hyper-v|vpn|tunnel/i.test(c.name),
+  );
+  return (preferred ?? fallback ?? candidates[0])?.address;
 }
 
 const dotenv = loadDotEnv();
-const apiHost =
-  process.env.EXPO_PUBLIC_API_HOST ||
-  dotenv.EXPO_PUBLIC_API_HOST ||
-  getLanIPv4();
+
+function apiHostFromEnv(): string | undefined {
+  const raw =
+    process.env.EXPO_PUBLIC_API_BASE_URL ||
+    dotenv.EXPO_PUBLIC_API_BASE_URL ||
+    process.env.EXPO_PUBLIC_API_HOST ||
+    dotenv.EXPO_PUBLIC_API_HOST;
+  if (!raw) return undefined;
+  try {
+    return new URL(raw).hostname;
+  } catch {
+    return raw.replace(/^https?:\/\//, "").split(":")[0] || undefined;
+  }
+}
+
+const apiHost = apiHostFromEnv() || getLanIPv4();
 const googleWebClientId =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   dotenv.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
@@ -87,8 +106,9 @@ const googleWebClientId =
   DEFAULT_GOOGLE_WEB_CLIENT_ID;
 
 const config: ExpoConfig = {
-  name: "mobile",
+  name: "Task Management",
   slug: "mobile",
+  scheme: "taskmanagement",
   version: "1.0.0",
   orientation: "portrait",
   icon: "./assets/icon.png",
@@ -113,19 +133,13 @@ const config: ExpoConfig = {
   web: {
     favicon: "./assets/favicon.png",
   },
-  plugins: [
-    "@react-native-firebase/app",
-    "@react-native-google-signin/google-signin",
-    "@react-native-community/datetimepicker",
-  ],
+  plugins: ["expo-web-browser", "@react-native-community/datetimepicker"],
   extra: {
     apiPort: "8080",
-    apiHost,
+    /** Same Next.js server as web — see scripts/sync-dev-api.mjs */
+    apiBaseUrl: dotenv.EXPO_PUBLIC_API_BASE_URL || process.env.EXPO_PUBLIC_API_BASE_URL || (apiHost ? `http://${apiHost}:${dotenv.EXPO_PUBLIC_API_PORT || "8080"}` : undefined),
     firebase,
     googleWebClientId,
-    eas: {
-      projectId: "task-1-f6127",
-    },
   },
 };
 

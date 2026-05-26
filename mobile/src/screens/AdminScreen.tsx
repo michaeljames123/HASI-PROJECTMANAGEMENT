@@ -27,7 +27,9 @@ import {
   requestMultipart,
   setToken,
   getToken,
+  isApiUnauthorized,
 } from "../lib/api";
+import { useAuth } from "../context/AuthContext";
 import { TaskConversation } from "../components/TaskConversation";
 import * as DocumentPicker from "expo-document-picker";
 import * as Linking from "expo-linking";
@@ -765,6 +767,7 @@ const timerReportsModalStyles = StyleSheet.create({
 });
 
 export function AdminScreen() {
+  const { refreshSession } = useAuth();
   const { width: screenWidth } = useWindowDimensions();
   const isWideMeetings = screenWidth >= 980;
 
@@ -847,6 +850,11 @@ export function AdminScreen() {
   const nowMs = () => Date.now();
 
   const fetchMeetings = useCallback(async () => {
+    const token = await getToken();
+    if (!token) {
+      setMeetings([]);
+      return;
+    }
     try {
       const res = await apiGet<any>("/api/meetings");
       const source = Array.isArray(res)
@@ -887,10 +895,14 @@ export function AdminScreen() {
       })) as Meeting[];
       setMeetings(items);
     } catch (e) {
-      console.error("Failed to fetch meetings:", e);
+      if (isApiUnauthorized(e)) {
+        setMeetings([]);
+        refreshSession();
+        return;
+      }
       setMeetings([]);
     }
-  }, []);
+  }, [refreshSession]);
 
   const createMeeting = async () => {
     const safeTitle = meetingTitle.trim();
@@ -1337,6 +1349,7 @@ export function AdminScreen() {
               hasFile?: number;
               fileName?: string | null;
               createdAt?: number;
+              assignees?: ProjectMember[];
             }>;
           }>("/api/projects").catch(() => ({ items: [] })),
           apiGet<{ items: any[] }>("/api/notifications").catch(() => ({ items: [] })),
@@ -1807,6 +1820,7 @@ export function AdminScreen() {
                 onPress={async () => {
                   try { await apiPost("/api/auth/logout"); } catch { }
                   await setToken(null);
+                  refreshSession();
                 }}
               >
                 <Text style={[ls.userMenuText, { color: "#ef4444" }]}>Terminate Session</Text>
@@ -2268,7 +2282,7 @@ export function AdminScreen() {
                   </View>
                 ) : (
                   <Pressable
-                    style={createProjectModalStyles.filePickerBtn}
+                    style={createProjectModalStyles.filePicker}
                     onPress={async () => {
                       try {
                         const res = await DocumentPicker.getDocumentAsync({

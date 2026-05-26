@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1",
+    "postinstall": "npm rebuild better-sqlite3",
+    "setup:api": "node ../scripts/sync-dev-api.mjs",
     "build": "next build",
     "start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start.ps1",
     "rebuild:sqlite": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/rebuild-sqlite.ps1",

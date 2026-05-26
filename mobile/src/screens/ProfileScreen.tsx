@@ -2,7 +2,8 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, ActivityIndicator, SafeAreaView, Platform, LayoutAnimation, UIManager, Animated, TouchableOpacity, StatusBar, Linking, PanResponder, Dimensions } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
-import { apiDelete, apiGet, apiPatch, apiPost, requestMultipart, setToken, apiBaseUrl, getToken } from "../lib/api";
+import { apiDelete, apiGet, apiPatch, apiPost, requestMultipart, setToken, apiBaseUrl, getToken, isApiUnauthorized } from "../lib/api";
+import { useAuth } from "../context/AuthContext";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import type { TaskItem, TaskPriority, TaskStatus } from "../lib/types";
@@ -159,6 +160,7 @@ function mapTaskRow(row: Record<string, unknown>): TaskItem {
 }
 
 export function ProfileScreen() {
+  const { refreshSession } = useAuth();
   const [tab, setTab] = useState<Tab>("dashboard");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [notifs, setNotifs] = useState<NotificationItem[]>([]);
@@ -584,10 +586,27 @@ export function ProfileScreen() {
 
   // Fetch meetings for calendar
   useEffect(() => {
-    apiGet<{ items: any[] }>("/api/meetings")
-      .then(res => setMeetings(res.items || []))
-      .catch(() => setMeetings([]));
-  }, []);
+    let cancelled = false;
+    void (async () => {
+      const token = await getToken();
+      if (!token || cancelled) {
+        if (!cancelled) setMeetings([]);
+        return;
+      }
+      try {
+        const res = await apiGet<{ items: any[] }>("/api/meetings");
+        if (!cancelled) setMeetings(res.items || []);
+      } catch (e) {
+        if (!cancelled) {
+          setMeetings([]);
+          if (isApiUnauthorized(e)) refreshSession();
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshSession]);
 
   const getTabTitle = (t: Tab): string => {
     const titles: Record<Tab, string> = {
@@ -1580,6 +1599,7 @@ export function ProfileScreen() {
         onPress={async () => {
           try { await apiPost("/api/auth/logout"); } catch { }
           await setToken(null);
+          refreshSession();
         }}
       >
         <Text style={styles.logoutBtnText}>TERMINATE SESSION</Text>
@@ -1651,6 +1671,7 @@ export function ProfileScreen() {
                 setUserMenuOpen(false);
                 try { await apiPost("/api/auth/logout"); } catch { }
                 await setToken(null);
+                refreshSession();
               }}>
                 <Text style={[ls.userMenuText, { color: "#ef4444" }]}>🚪  Logout</Text>
               </Pressable>
@@ -1725,6 +1746,7 @@ export function ProfileScreen() {
             setDrawerOpen(false);
             try { await apiPost("/api/auth/logout"); } catch { }
             await setToken(null);
+            refreshSession();
           }}>
             <Text style={ls.drawerItemIcon}>🚪</Text>
             <Text style={[ls.drawerItemText, { color: "#ef4444" }]}>Logout</Text>

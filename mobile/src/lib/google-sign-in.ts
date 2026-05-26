@@ -1,16 +1,28 @@
 import { AppState, type AppStateStatus, Platform } from "react-native";
+import * as Application from "expo-application";
 import { FirebaseError } from "firebase/app";
-import { GoogleAuthProvider, signInWithCredential, signInWithPopup, signOut } from "firebase/auth";
+import { GoogleAuthProvider, signInWithCredential, signOut } from "firebase/auth";
 import Constants from "expo-constants";
+import * as WebBrowser from "expo-web-browser";
+import {
+  AuthRequest,
+  exchangeCodeAsync,
+  makeRedirectUri,
+  ResponseType,
+} from "expo-auth-session";
+import { discovery as googleDiscovery } from "expo-auth-session/providers/google";
 import { auth, isFirebaseReady } from "./firebase";
 import { FIREBASE_GOOGLE_AUTH_URL, GOOGLE_WEB_CLIENT_ID } from "./firebase-config";
 
+WebBrowser.maybeCompleteAuthSession();
+
 const isWeb = Platform.OS === "web";
 
-type GoogleSignInModule = typeof import("@react-native-google-signin/google-signin");
-
-let googleModule: GoogleSignInModule | null = null;
-let configureDone: Promise<void> | null = null;
+const GOOGLE_SCOPES = [
+  "openid",
+  "https://www.googleapis.com/auth/userinfo.profile",
+  "https://www.googleapis.com/auth/userinfo.email",
+];
 
 export class GoogleSignInCancelledError extends Error {
   constructor() {
@@ -28,37 +40,8 @@ function getWebClientId(): string {
   return (id?.trim() || GOOGLE_WEB_CLIENT_ID).trim();
 }
 
-async function loadGoogleModule(): Promise<GoogleSignInModule> {
-  if (!googleModule) {
-    googleModule = await import("@react-native-google-signin/google-signin");
-  }
-  if (!configureDone) {
-    configureDone = (async () => {
-      googleModule!.GoogleSignin.configure({
-        webClientId: getWebClientId(),
-        offlineAccess: false,
-      });
-      if (Platform.OS === "android") {
-        await googleModule!.GoogleSignin.hasPlayServices({
-          showPlayServicesUpdateDialog: true,
-        });
-      }
-    })();
-  }
-  await configureDone;
-  return googleModule;
-}
-
-/** Clears stuck native / Firebase sessions after cancel or timeout. */
+/** Clears stuck Firebase sessions after cancel or timeout. */
 export async function resetGoogleSignIn(): Promise<void> {
-  try {
-    if (!isWeb) {
-      const { GoogleSignin } = await loadGoogleModule();
-      await GoogleSignin.signOut();
-    }
-  } catch {
-    // ignore
-  }
   try {
     if (auth?.currentUser) {
       await signOut(auth);
@@ -101,7 +84,9 @@ export function isGoogleSignInCancelled(error: unknown): boolean {
     msg.includes("sign-in was cancelled") ||
     msg.includes("popup-closed") ||
     msg.includes("popup closed") ||
-    msg.includes("sign_in_cancelled")
+    msg.includes("sign_in_cancelled") ||
+    msg.includes("dismiss") ||
+    msg.includes("cancel")
   );
 }
 
@@ -114,6 +99,13 @@ export function formatGoogleSignInError(error: unknown): string {
   if (msg.includes("configuration-not-found")) {
     return `Enable Google in Firebase Console → Authentication → Google → Enable. ${FIREBASE_GOOGLE_AUTH_URL}`;
   }
+  if (msg.includes("redirect_uri_mismatch") || msg.includes("redirect uri")) {
+    const redirectUri = makeRedirectUri({
+      scheme: "taskmanagement",
+      native: `${Application.applicationId}:/oauthredirect`,
+    });
+    return `Add this redirect URI in Google Cloud Console (OAuth client): ${redirectUri}`;
+  }
   if (msg.includes("DEVELOPER_ERROR") || msg.includes("10:")) {
     return "Add your app SHA-1 in Firebase (Android app com.company.task1).";
   }
@@ -123,9 +115,6 @@ export function formatGoogleSignInError(error: unknown): string {
 const RESUME_CANCEL_MS = 320;
 const HARD_TIMEOUT_MS = 90_000;
 
-/**
- * Rejects quickly when the user dismisses Google UI and the native promise hangs.
- */
 function raceSignInOperation<T>(operation: () => Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -175,6 +164,7 @@ async function signInWithGoogleWeb(): Promise<string> {
   if (!auth) {
     throw new Error("Firebase is not configured");
   }
+  const { signInWithPopup } = await import("firebase/auth");
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
 
@@ -186,37 +176,56 @@ async function signInWithGoogleWeb(): Promise<string> {
   return idToken;
 }
 
-async function signInWithGoogleNativeSdk(): Promise<string> {
+/** Google OAuth via expo-auth-session (works in Expo Go 54 and dev builds). */
+async function signInWithGoogleExpoAuth(): Promise<string> {
   if (!auth) {
     throw new Error("Firebase is not configured");
   }
 
-  const { GoogleSignin, isCancelledResponse, statusCodes, isErrorWithCode } =
-    await loadGoogleModule();
+  const clientId = getWebClientId();
+  const redirectUri = makeRedirectUri({
+    scheme: "taskmanagement",
+    native: `${Application.applicationId}:/oauthredirect`,
+  });
 
-  let response;
-  try {
-    response = await raceSignInOperation(() => GoogleSignin.signIn());
-  } catch (err) {
-    if (
-      isErrorWithCode(err) &&
-      (err.code === statusCodes.SIGN_IN_CANCELLED || err.code === statusCodes.IN_PROGRESS)
-    ) {
-      throw GOOGLE_SIGN_IN_CANCELLED;
-    }
-    throw err;
-  }
+  const request = new AuthRequest({
+    clientId,
+    redirectUri,
+    responseType: ResponseType.Code,
+    scopes: GOOGLE_SCOPES,
+    extraParams: { access_type: "offline", prompt: "select_account" },
+  });
 
-  if (isCancelledResponse(response)) {
+  const result = await raceSignInOperation(async () => {
+    await request.makeAuthUrlAsync(googleDiscovery);
+    return request.promptAsync(googleDiscovery);
+  });
+
+  if (result.type === "cancel" || result.type === "dismiss") {
     throw GOOGLE_SIGN_IN_CANCELLED;
   }
+  if (result.type !== "success" || !result.params.code) {
+    throw new Error("Google sign-in failed");
+  }
 
-  const idToken = response.data.idToken;
-  if (!idToken) {
+  const tokenResponse = await exchangeCodeAsync(
+    {
+      clientId,
+      code: result.params.code,
+      redirectUri,
+      extraParams: {
+        code_verifier: request.codeVerifier ?? "",
+      },
+    },
+    googleDiscovery,
+  );
+
+  const googleIdToken = tokenResponse.idToken;
+  if (!googleIdToken) {
     throw new Error("Google sign-in did not return an ID token");
   }
 
-  const credential = GoogleAuthProvider.credential(idToken);
+  const credential = GoogleAuthProvider.credential(googleIdToken);
   const userCred = await signInWithCredential(auth, credential);
   const firebaseIdToken = await userCred.user.getIdToken();
   if (!firebaseIdToken) {
@@ -231,7 +240,7 @@ export async function signInWithGoogleNative(): Promise<string> {
     if (isWeb) {
       return await signInWithGoogleWeb();
     }
-    return await signInWithGoogleNativeSdk();
+    return await signInWithGoogleExpoAuth();
   } catch (err) {
     if (isGoogleSignInCancelled(err)) {
       await resetGoogleSignIn();
@@ -240,8 +249,7 @@ export async function signInWithGoogleNative(): Promise<string> {
   }
 }
 
-/** Call once at app startup so the first tap is not slow. */
+/** Warm up auth session handling at startup. */
 export function preloadGoogleSignIn(): void {
-  if (isWeb || !isFirebaseReady) return;
-  void loadGoogleModule().catch(() => {});
+  WebBrowser.maybeCompleteAuthSession();
 }

@@ -14,6 +14,12 @@ const QUEUE_KEY = "hyperaccess_api_queue_v1";
 const MAX_RETRIES = 3;
 const MAX_QUEUE_SIZE = 100;
 
+function parseHttpStatus(error: unknown): number | null {
+  if (!(error instanceof Error)) return null;
+  const match = error.message.match(/HTTP\s+(\d{3})/i);
+  return match ? Number(match[1]) : null;
+}
+
 // Check if device is online
 export async function isOnline(): Promise<boolean> {
   const netInfo = await NetInfo.fetch();
@@ -25,11 +31,13 @@ export function isNetworkError(error: unknown): boolean {
   if (error instanceof TypeError) return true;
   if (error instanceof Error) {
     const msg = error.message.toLowerCase();
-    return msg.includes("network") || 
-           msg.includes("fetch") || 
+    return msg.includes("network") ||
+           msg.includes("fetch") ||
            msg.includes("failed") ||
            msg.includes("internet") ||
-           msg.includes("offline");
+           msg.includes("offline") ||
+           msg.includes("abort") ||
+           msg.includes("timed out");
   }
   return false;
 }
@@ -140,11 +148,17 @@ export async function processQueue<T>(
       await requestFn(request.path, options);
       success++;
       continue; // Don't add to remaining (successfully processed)
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const httpStatus = parseHttpStatus(error);
+      // Permanent client errors — drop from queue
+      if (httpStatus !== null && httpStatus >= 400 && httpStatus < 500) {
+        failed++;
+        continue;
+      }
       // If still network error, keep in queue for retry
       if (isNetworkError(error) && request.retryCount < MAX_RETRIES) {
         remaining.push({ ...request, retryCount: request.retryCount + 1 });
-      } else if (error?.status >= 500 || error?.status === 429) {
+      } else if (httpStatus !== null && (httpStatus >= 500 || httpStatus === 429)) {
         // Server error or rate limit - retry later
         if (request.retryCount < MAX_RETRIES) {
           remaining.push({ ...request, retryCount: request.retryCount + 1 });

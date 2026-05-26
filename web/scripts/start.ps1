@@ -38,4 +38,4 @@ if (-not (Test-Path $nextCli)) {
 
 Stop-ProcessOnPort -ListenPort $port
 
-& $node $nextCli "start" "-p" "$port"
+& $node $nextCli "start" "-p" "$port" "-H" "0.0.0.0"

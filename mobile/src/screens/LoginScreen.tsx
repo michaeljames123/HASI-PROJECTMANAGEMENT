@@ -8,7 +8,7 @@ import {
   View,
   ActivityIndicator,
 } from "react-native";
-import { apiPost, setToken } from "../lib/api";
+import { apiPost, setToken, resolveApiBaseUrl } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { GoogleSignInButton } from "../components/GoogleSignInButton";
 
@@ -139,13 +139,17 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (name: str
               setLoading(true);
               setError(null);
               await setToken(null);
-              await apiPost("/api/auth/logout");
-              const res = await apiPost<{ token: string }>("/api/auth/login", {
-                email: email.trim(),
-                password
+              await resolveApiBaseUrl(true);
+              const res = await apiPost<{ token?: string; user?: unknown }>("/api/auth/login", {
+                email: email.trim().toLowerCase(),
+                password,
               });
-              await setToken(res.token);
-              refreshSession();
+              const token = typeof res?.token === "string" ? res.token.trim() : "";
+              if (!token) {
+                throw new Error("Login failed: server did not return a token");
+              }
+              await setToken(token);
+              await refreshSession();
             } catch (e: unknown) {
               await setToken(null);
               const msg = e instanceof Error ? e.message : "Login failed";
@@ -157,7 +161,7 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (name: str
                 setError("Your account is pending admin approval.");
               } else if (msg.toLowerCase().includes("rejected")) {
                 setError("Your registration was rejected.");
-              } else if (msg.includes("Cannot reach API")) {
+              } else if (msg.includes("Cannot reach")) {
                 setError(msg);
               } else if (msg.includes("[500]") || msg.toLowerCase().includes("internal server")) {
                 setError("Server error. Ensure the web app is running (npm run dev in /web).");

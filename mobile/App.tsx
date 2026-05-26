@@ -1,16 +1,14 @@
-import "react-native-gesture-handler";
-
 import { useEffect, useState } from "react";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { LoginScreen } from "./src/screens/LoginScreen";
 import { RegisterScreen } from "./src/screens/RegisterScreen";
-import { TasksScreen } from "./src/screens/TasksScreen";
-import { AdminScreen } from "./src/screens/AdminScreen";
-import { ProfileScreen } from "./src/screens/ProfileScreen";
-import { apiGet, getToken } from "./src/lib/api";
+import { apiGet, getToken, resolveApiBaseUrl, invalidateApiBaseUrl } from "./src/lib/api";
+import { clearQueue } from "./src/lib/offline-queue";
 import { SyncIndicator } from "./src/components/SyncIndicator";
+import { ErrorBoundary } from "./src/components/ErrorBoundary";
 import { AuthProvider } from "./src/context/AuthContext";
 import { preloadGoogleSignIn } from "./src/lib/google-sign-in";
 
@@ -35,6 +33,22 @@ export default function App() {
 
   useEffect(() => {
     preloadGoogleSignIn();
+    invalidateApiBaseUrl();
+    void resolveApiBaseUrl(true);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const token = await getToken();
+      if (cancelled) return;
+      if (!token) {
+        await clearQueue();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -42,6 +56,13 @@ export default function App() {
 
     const refresh = async () => {
       try {
+        const token = await getToken();
+        if (!token) {
+          if (cancelled) return;
+          setUser(null);
+          setRole("user");
+          return;
+        }
         const res = await apiGet<{ user: AppUser | null }>("/api/auth/me");
         if (cancelled) return;
         setUser(res.user);
@@ -56,11 +77,16 @@ export default function App() {
       }
     };
 
+    const bootTimeout = setTimeout(() => {
+      if (!cancelled) setLoading(false);
+    }, 8000);
+
     void refresh();
-    const id = setInterval(refresh, 2000);
+    const id = setInterval(refresh, 5000);
     return () => {
       cancelled = true;
       clearInterval(id);
+      clearTimeout(bootTimeout);
     };
   }, [sessionTick]);
 
@@ -81,21 +107,37 @@ export default function App() {
     };
   }, []);
 
-  if (loading) return null;
+  if (loading) {
+    return (
+      <View style={styles.boot}>
+        <ActivityIndicator size="large" color="#1a73e8" />
+        <StatusBar style="light" />
+      </View>
+    );
+  }
 
   return (
+    <ErrorBoundary>
     <AuthProvider refreshSession={refreshSession}>
       <NavigationContainer>
         <StatusBar style="light" />
-        <SyncIndicator />
         {user ? (
-          <Stack.Navigator screenOptions={{ headerShown: false }}>
+          <>
+            <SyncIndicator enabled />
+            <Stack.Navigator screenOptions={{ headerShown: false }}>
             {role === "admin" || role === "manager" ? (
-              <Stack.Screen name="Admin" component={AdminScreen} />
+              <Stack.Screen
+                name="Admin"
+                getComponent={() => require("./src/screens/AdminScreen").AdminScreen}
+              />
             ) : (
-              <Stack.Screen name="Profile" component={ProfileScreen} />
+              <Stack.Screen
+                name="Profile"
+                getComponent={() => require("./src/screens/ProfileScreen").ProfileScreen}
+              />
             )}
-          </Stack.Navigator>
+            </Stack.Navigator>
+          </>
         ) : (
           <Stack.Navigator screenOptions={{ headerShown: false }}>
             <Stack.Screen name="Login" component={LoginScreen} />
@@ -104,5 +146,15 @@ export default function App() {
         )}
       </NavigationContainer>
     </AuthProvider>
+    </ErrorBoundary>
   );
 }
+
+const styles = StyleSheet.create({
+  boot: {
+    flex: 1,
+    backgroundColor: "#0f0f14",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+});

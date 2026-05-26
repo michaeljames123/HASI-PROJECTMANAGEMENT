@@ -9,7 +9,7 @@ import {
   ActivityIndicator,
   Dimensions,
 } from "react-native";
-import { apiGet } from "../lib/api";
+import { apiGet, apiPost, getToken, isApiUnauthorized } from "../lib/api";
 
 const SCREEN_WIDTH = Dimensions.get("window").width;
 
@@ -81,13 +81,11 @@ export function UserCalendar({ tasks = [], userId }: UserCalendarProps) {
       const current = meetings.find(m => m.id === meetingId);
       if (!current) return;
       const action = current.isLiked ? "unlike" : "like";
-      const res = await fetch(`http://localhost:3000/api/meetings/${meetingId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-      });
-      if (!res.ok) throw new Error("Failed to update like");
-      const data = await res.json();
+      const data = await apiPost<{
+        isLiked: boolean;
+        likeCount: number;
+        likedBy: number[];
+      }>(`/api/meetings/${meetingId}`, { action });
       setMeetings(meetings.map(m =>
         m.id === meetingId
           ? { ...m, isLiked: data.isLiked, likeCount: data.likeCount, likedBy: data.likedBy }
@@ -99,8 +97,8 @@ export function UserCalendar({ tasks = [], userId }: UserCalendarProps) {
           raw: { ...selected.raw, isLiked: data.isLiked, likeCount: data.likeCount }
         });
       }
-    } catch (e) {
-      console.error("Failed to toggle like:", e);
+    } catch {
+      // ignore — optimistic UI already updated in callers if needed
     }
   };
 
@@ -110,6 +108,12 @@ export function UserCalendar({ tasks = [], userId }: UserCalendarProps) {
       setLoading(true);
       setError(null);
       try {
+        const token = await getToken();
+        if (!token) {
+          setMeetings([]);
+          setAnnouncements([]);
+          return;
+        }
         // Fetch meetings from API
         const meetingsRes = await apiGet<{ items: any[] }>("/api/meetings");
         const mtgs: MeetingLike[] = (meetingsRes.items || []).map((m: any) => ({
@@ -144,6 +148,12 @@ export function UserCalendar({ tasks = [], userId }: UserCalendarProps) {
         }
       } catch (e: unknown) {
         if (cancelled) return;
+        if (isApiUnauthorized(e)) {
+          setMeetings([]);
+          setAnnouncements([]);
+          setError(null);
+          return;
+        }
         const msg = e instanceof Error ? e.message : "Failed to load calendar data";
         setError(msg);
       } finally {

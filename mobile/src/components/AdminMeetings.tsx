@@ -11,6 +11,7 @@ import {
   SafeAreaView,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { apiPost } from "../lib/api";
 
 type Project = {
   id: string | number;
@@ -198,13 +199,10 @@ export function AdminMeetings({ allUsers = [], projects = [] }: AdminMeetingsPro
     // Try to sync with API
     try {
       const action = current.isLiked ? "unlike" : "like";
-      const res = await fetch(`http://localhost:3000/api/meetings/${id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-      });
-      if (!res.ok) throw new Error("Failed to update like");
-      const data = await res.json();
+      const data = await apiPost<{ isLiked: boolean; likeCount: number }>(
+        `/api/meetings/${id}`,
+        { action },
+      );
       // Update with server response
       setMeetings((prev) =>
         prev.map((m) =>

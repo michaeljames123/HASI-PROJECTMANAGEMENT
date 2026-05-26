@@ -1,10 +1,11 @@
-import { NextResponse } from "next/server";
-import { getDb } from "@/server/db";
+import { NextResponse, type NextRequest } from "next/server";
+import { getDb, initDb } from "@/server/db";
 import { requireUser } from "@/server/http";
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
-    const user = requireUser(req as any);
+    initDb();
+    const user = requireUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const db = getDb();

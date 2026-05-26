@@ -8,7 +8,7 @@ import {
   View,
   ActivityIndicator,
 } from "react-native";
-import { apiPost, setToken } from "../lib/api";
+import { apiPost, setToken, resolveApiBaseUrl } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { GoogleSignInButton } from "../components/GoogleSignInButton";
 
@@ -193,17 +193,19 @@ export function RegisterScreen({ navigation }: { navigation: { navigate: (name: 
               setLoading(true);
               setError(null);
               await setToken(null);
-              await apiPost("/api/auth/logout");
+              await resolveApiBaseUrl(true);
               await apiPost("/api/auth/register", {
-                email: email.trim(),
+                email: email.trim().toLowerCase(),
                 password,
                 role,
               });
-              const res = await apiPost<{ token: string }>("/api/auth/login", {
-                email: email.trim(),
+              const res = await apiPost<{ token?: string }>("/api/auth/login", {
+                email: email.trim().toLowerCase(),
                 password,
               });
-              await setToken(res.token);
+              const token = typeof res?.token === "string" ? res.token.trim() : "";
+              if (!token) throw new Error("Registration succeeded but login failed");
+              await setToken(token);
               refreshSession();
             } catch (e: unknown) {
               await setToken(null);

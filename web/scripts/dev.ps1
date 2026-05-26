@@ -38,4 +38,18 @@ if (-not (Test-Path $nextCli)) {
 
 Stop-ProcessOnPort -ListenPort $port
 
+$webRoot = Join-Path $PSScriptRoot ".."
+Write-Host "Ensuring better-sqlite3 matches this Node version..."
+Push-Location $webRoot
+& npm rebuild better-sqlite3 2>$null
+if ($LASTEXITCODE -ne 0) { Write-Warning "better-sqlite3 rebuild failed; login may return 500 until you run: npm rebuild better-sqlite3" }
+Pop-Location
+
+$syncScript = Join-Path $PSScriptRoot "..\..\scripts\sync-dev-api.mjs"
+if (Test-Path $syncScript) {
+  Write-Host "Syncing API URL for web + mobile..."
+  & $node $syncScript
+  if ($LASTEXITCODE -ne 0) { Write-Warning "API sync failed; mobile may use a stale IP." }
+}
+
 & $node $nextCli "dev" "-p" "$port" "-H" "0.0.0.0"
